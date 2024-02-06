@@ -453,36 +453,7 @@ static void EmuThreadFunction(void)
 {
     uint32_t netplay_port = 0;
     uint16_t netplay_player = 1;
-
     initializing = false;
-
-#if 0
-    if (netplay_port)
-    {
-        uint32_t version;
-        if (CoreDoCommand(M64CMD_NETPLAY_GET_VERSION, 0x010000, &version) == M64ERR_SUCCESS)
-        {
-            log_cb(RETRO_LOG_INFO, "Netplay: using core version %u\n", version);
-
-            if (CoreDoCommand(M64CMD_NETPLAY_INIT, netplay_port, "") == M64ERR_SUCCESS)
-                log_cb(RETRO_LOG_INFO, "Netplay: init success\n");
-
-            uint32_t reg_id = 0;
-            while (reg_id == 0)
-            {
-#ifdef __MINGW32__
-                rand_s(&reg_id);
-#else
-                reg_id = rand();
-#endif
-            }
-            reg_id += netplay_player;
-
-            if (CoreDoCommand(M64CMD_NETPLAY_CONTROL_PLAYER, netplay_player, &reg_id) == M64ERR_SUCCESS)
-                log_cb(RETRO_LOG_INFO, "Netplay: registered for player %d\n", netplay_player);
-        }
-    }
-#endif
 
     log_cb(RETRO_LOG_DEBUG, CORE_NAME ": [EmuThread] M64CMD_EXECUTE\n");
 
@@ -2079,7 +2050,8 @@ void retro_run (void)
     {
        if(current_rdp_type == RDP_PLUGIN_GLIDEN64)
        {
-          video_cb(RETRO_HW_FRAME_BUFFER_VALID, retro_screen_width, retro_screen_height, 0);
+          video_cb(RETRO_HW_FRAME_BUFFER_VALID, retro_screen_width, retro_screen_height, 0); 
+          initializing = false;
        }
 #ifdef HAVE_THR_AL
        else if(current_rdp_type == RDP_PLUGIN_ANGRYLION)
