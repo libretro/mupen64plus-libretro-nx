@@ -62,6 +62,7 @@
 #include "device/controllers/paks/rumblepak.h"
 #include "device/controllers/paks/transferpak.h"
 #include "device/gb/gb_cart.h"
+#include "device/gb/m64282fp.h"
 #include "device/pif/bootrom_hle.h"
 #include "eventloop.h"
 #include "main.h"
@@ -1319,15 +1320,38 @@ static void release_gb_ram(void* opaque)
     memset(&data->ram_fstorage, 0, sizeof(data->ram_fstorage));
 }
 
+/* The GB Camera capture backend. main_run's own gbcam_backend / igbcam_backend locals are never set in this port,
+ * so this opens the dummy backend (a black picture) once and keeps it for the session. */
+extern const struct video_capture_backend_interface g_idummy_video_capture_backend;
+static void* l_gbcam_backend;
+static int l_gbcam_ready;
+
+static const struct video_capture_backend_interface* gbcam_dummy_backend(void** vcap)
+{
+    if (!l_gbcam_ready) {
+        if (g_idummy_video_capture_backend.init(&l_gbcam_backend, NULL) == M64ERR_SUCCESS
+            && g_idummy_video_capture_backend.open(l_gbcam_backend, M64282FP_SENSOR_W, M64282FP_SENSOR_H) == M64ERR_SUCCESS)
+            l_gbcam_ready = 1;
+        else
+            l_gbcam_ready = -1;
+    }
+    *vcap = (l_gbcam_ready > 0) ? l_gbcam_backend : NULL;
+    return (l_gbcam_ready > 0) ? &g_idummy_video_capture_backend : NULL;
+}
+
 void main_change_gb_cart(int control_id)
 {
     struct transferpak* tpk = &g_dev.transferpaks[control_id];
     struct gb_cart* gb_cart = &g_dev.gb_carts[control_id];
     struct gb_cart_data* data = &l_gb_carts_data[control_id];
 
-    /* reset gb_cart_data */
+    /* reset gb_cart_data, keeping its camera backend */
+    void* gbcam_backend = data->gbcam_backend;
+    const struct video_capture_backend_interface* igbcam_backend = data->igbcam_backend;
     memset(data, 0, sizeof(*data));
     data->control_id = control_id;
+    data->gbcam_backend = gbcam_backend;
+    data->igbcam_backend = igbcam_backend;
 
     init_gb_cart(gb_cart,
             data, init_gb_rom, release_gb_rom,
@@ -1580,8 +1604,7 @@ m64p_error main_run(void)
 
             l_gb_carts_data[i].control_id = (int)i;
 
-            l_gb_carts_data[i].gbcam_backend = gbcam_backend;
-            l_gb_carts_data[i].igbcam_backend = igbcam_backend;
+            l_gb_carts_data[i].igbcam_backend = gbcam_dummy_backend(&l_gb_carts_data[i].gbcam_backend);
 
             l_paks_idx[i] = 0;
 

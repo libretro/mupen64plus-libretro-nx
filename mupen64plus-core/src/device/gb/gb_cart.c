@@ -666,7 +666,8 @@ static void grab_pocket_cam_image(struct pocket_cam* cam)
 #endif
 
     /* grab BGR image */
-    if (cam->ivcap->grab_image(cam->vcap, bgr) != M64ERR_SUCCESS) {
+    /* no capture backend counts as a failed grab, not a call through NULL */
+    if (cam->ivcap == NULL || cam->ivcap->grab_image(cam->vcap, bgr) != M64ERR_SUCCESS) {
         memset(cam->ram, UINT8_C(0xff), sizeof(tiles));
         return;
     }
