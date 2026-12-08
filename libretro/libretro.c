@@ -73,6 +73,8 @@
 
 /* Forward declarations */
 void inputGetKeys_default_descriptor(void);
+static bool load_game(const struct retro_game_info *game,
+        unsigned legacy_memory, unsigned content_index);
 #ifdef HAVE_THR_AL
 void angrylion_set_filtering(unsigned filter_type);
 void angrylion_set_vi_blur(unsigned value);
@@ -567,7 +569,7 @@ bool retro_load_game_special(unsigned game_type, const struct retro_game_info *i
             {
                memcpy(&info[1].data, &gameBuffer, sizeof(void*));
                memcpy(&info[1].size, &outSize, sizeof(size_t));
-               result = result && retro_load_game(&info[1]);
+               result = load_game(&info[1], RETRO_MEMORY_DD, 0);
                
                if(gameBuffer)
                {
@@ -595,7 +597,7 @@ bool retro_load_game_special(unsigned game_type, const struct retro_game_info *i
             {
                memcpy(&info[2].data, &gameBuffer, sizeof(void*));
                memcpy(&info[2].size, &outSize, sizeof(size_t));
-               result = result && retro_load_game(&info[2]);
+               result = load_game(&info[2], RETRO_MEMORY_TRANSFERPAK, 2);
                if(gameBuffer)
                {
                   free(gameBuffer);
@@ -1802,6 +1804,63 @@ static void format_saved_memory(void)
     }
 }
 
+#ifdef RETRO_ENVIRONMENT_GET_SAVE_FRONTEND_INTERFACE
+static void register_saved_memory(unsigned legacy_memory, unsigned content_index)
+{
+    static const struct retro_save_segment segments[] = {
+        { saved_memory.eeprom, sizeof(saved_memory.eeprom) },
+        { saved_memory.mempack, MEMPAK_SIZE },
+        { saved_memory.mempack + MEMPAK_SIZE, MEMPAK_SIZE },
+        { saved_memory.mempack + 2 * MEMPAK_SIZE, MEMPAK_SIZE },
+        { saved_memory.mempack + 3 * MEMPAK_SIZE, MEMPAK_SIZE },
+        { saved_memory.sram, sizeof(saved_memory.sram) },
+        { saved_memory.flashram, sizeof(saved_memory.flashram) },
+    };
+    const uint64_t storage = RETRO_SAVE_STORAGE_BIT(RETRO_SAVE_STORAGE_FRONTEND_BUFFER);
+    const uint64_t flags = RETRO_SAVE_FLAG_HARDWARE_SHARED | RETRO_SAVE_FLAG_EXACT_SIZE;
+    struct retro_save_frontend_interface frontend = {
+        .interface_version = RETRO_SAVE_INTERFACE_VERSION,
+        .storage_kinds = storage,
+        .item_flags = flags,
+    };
+    struct retro_save_item item = {
+        .id = "srm",
+        .label = "Cartridge and Controller Pak save",
+        .path = "srm",
+        .format = "mupen64plus:srm",
+        .segments = segments,
+        .storage = RETRO_SAVE_STORAGE_FRONTEND_BUFFER,
+        .scope = RETRO_SAVE_SCOPE_CONTENT,
+        .content_index = content_index,
+        .root = RETRO_SAVE_ROOT_FRONTEND,
+        .legacy_memory = legacy_memory,
+        .role = RETRO_SAVE_ROLE_PROGRESS,
+        .state_relation = RETRO_SAVE_STATE_NOT_IN_STATE,
+        .write_timing = RETRO_SAVE_WRITE_FRONTEND,
+        .num_segments = sizeof(segments) / sizeof(segments[0]),
+    };
+    struct retro_save_interface saves = {
+        .interface_version = RETRO_SAVE_INTERFACE_VERSION,
+        .num_items = 1,
+        .item_size = sizeof(item),
+        .items = &item,
+    };
+
+    /* Threaded GLideN64 can keep emulating after retro_run returns. */
+    if (current_rdp_type == RDP_PLUGIN_GLIDEN64 && EnableThreadedRenderer)
+        return;
+
+    if (!environ_cb(RETRO_ENVIRONMENT_GET_SAVE_FRONTEND_INTERFACE, &frontend)
+            || frontend.interface_version < RETRO_SAVE_INTERFACE_VERSION
+            || !(frontend.storage_kinds & storage))
+        return;
+
+    item.flags = frontend.item_flags & flags;
+    /* The frontend handles legacy saving if SET is refused or the item is omitted. */
+    environ_cb(RETRO_ENVIRONMENT_SET_SAVE_INTERFACE, &saves);
+}
+#endif
+
 void context_reset(void)
 {
     if(current_rdp_type == RDP_PLUGIN_GLIDEN64)
@@ -1878,7 +1937,8 @@ static bool retro_init_vulkan(void)
 #endif
 }
 
-bool retro_load_game(const struct retro_game_info *game)
+static bool load_game(const struct retro_game_info *game,
+        unsigned legacy_memory, unsigned content_index)
 {
     char* gamePath;
     char* newPath;
@@ -2004,7 +2064,19 @@ bool retro_load_game(const struct retro_game_info *game)
     
     load_game_successful = true;
 
+#ifdef RETRO_ENVIRONMENT_GET_SAVE_FRONTEND_INTERFACE
+    register_saved_memory(legacy_memory, content_index);
+#else
+    (void)legacy_memory;
+    (void)content_index;
+#endif
+
     return true;
+}
+
+bool retro_load_game(const struct retro_game_info *game)
+{
+    return load_game(game, RETRO_MEMORY_SAVE_RAM, 0);
 }
 
 void retro_unload_game(void)
