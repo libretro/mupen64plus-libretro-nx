@@ -30,6 +30,10 @@
 #include <osal_files.h>
 #include <zlib.h>
 
+#ifdef __LIBRETRO__
+#include <libretro_private.h>
+#endif
+
 #define TEXCACHE_DUMP_ENABLED (FILE_TEXCACHE|DUMP_TEXCACHE)
 
 TxTexCache::~TxTexCache()
@@ -48,8 +52,13 @@ TxTexCache::TxTexCache(int options, int cachesize, const wchar_t *cachePath, con
 	if (getOptions() & TEXCACHE_DUMP_ENABLED) {
 		/* find it on disk */
 		_cacheDumped = TxCache::load(false);
-		if (!_cacheDumped)
+		if (!_cacheDumped) {
+#ifdef __LIBRETRO__
+			if (!retro_allow_persistence && (getOptions() & FILE_TEXCACHE))
+				useMemoryCache(cachesize);
+#endif
 			TxCache::clear();
+		}
 	}
 }
 

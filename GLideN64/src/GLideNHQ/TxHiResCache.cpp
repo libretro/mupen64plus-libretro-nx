@@ -37,6 +37,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef __LIBRETRO__
+#include <libretro_private.h>
+#endif
+
 #define HIRES_DUMP_ENABLED (FILE_HIRESTEXCACHE|DUMP_HIRESTEXCACHE)
 
 TxHiResCache::~TxHiResCache()
@@ -72,6 +76,11 @@ TxHiResCache::TxHiResCache(int maxwidth,
 
 	/* read in hires textures */
 	if (!_cacheDumped) {
+#ifdef __LIBRETRO__
+		// Loose packs must still load when there is no usable stream cache to read.
+		if (!retro_allow_persistence && (getOptions() & FILE_HIRESTEXCACHE))
+			useMemoryCache(0);
+#endif
 		if (_load(0) && (getOptions() & HIRES_DUMP_ENABLED) != 0)
 			_cacheDumped = TxCache::save();
 	}

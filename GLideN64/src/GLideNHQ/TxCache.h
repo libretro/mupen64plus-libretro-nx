@@ -53,6 +53,9 @@ protected:
 	uint64 cacheLimit() const;
 	uint32 getOptions() const;
 	void setOptions(uint32 options);
+#ifdef __LIBRETRO__
+	void useMemoryCache(uint64 cacheLimit);
+#endif
 
 	virtual tx_wstring _getFileName() const = 0;
 	virtual int _getConfig() const = 0;

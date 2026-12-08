@@ -21,9 +21,22 @@
 #include "glsl_CombinerProgramUniformFactoryAccurate.h"
 #include "glsl_CombinerProgramUniformFactoryFast.h"
 
+#ifdef __LIBRETRO__
+#include <libretro_private.h>
+#endif
+
 using namespace glsl;
 
 #define SHADER_STORAGE_FOLDER_NAME "shaders"
+
+static bool shaderStorageWritable()
+{
+#ifdef __LIBRETRO__
+	return retro_allow_persistence;
+#else
+	return true;
+#endif
+}
 
 static
 std::string getStorageFileName(const opengl::GLInfo & _glinfo, const char * _fileExtension)
@@ -53,7 +66,7 @@ std::string getStorageFileName(const opengl::GLInfo & _glinfo, const char * _fil
 	std::mbstowcs(strShaderFolderPath, path.str().c_str(), PLUGIN_PATH_SIZE);
 
 	if (!osal_path_existsW(strShaderFolderPath) || !osal_is_directory(strShaderFolderPath)) {
-		if (osal_mkdirp(strShaderFolderPath) != 0) {
+		if (!shaderStorageWritable() || osal_mkdirp(strShaderFolderPath) != 0) {
 			path.str("");
 			path << strCacheFolderPathChar;
 		}
@@ -124,6 +137,9 @@ shaders in binary form
 */
 bool ShaderStorage::saveShadersStorage(const graphics::Combiners & _combiners) const
 {
+	if (!shaderStorageWritable())
+		return false;
+
 	if (!_saveCombinerKeys(_combiners))
 		return false;
 
@@ -285,7 +301,7 @@ bool ShaderStorage::_loadFromCombinerKeys(graphics::Combiners & _combiners)
 	if (opengl::Utils::isGLError())
 		return false;
 
-	if (graphics::Context::ShaderProgramBinary)
+	if (graphics::Context::ShaderProgramBinary && shaderStorageWritable())
 		// Restore shaders storage
 		return saveShadersStorage(_combiners);
 
