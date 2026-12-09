@@ -225,6 +225,9 @@ extern unsigned int r4300_emumode;
 extern struct cheat_ctx g_cheat_ctx;
 
 static bool emuThreadRunning = false;
+/* Whether the game coroutine has been entered. If the video start failed, retro_run never
+ * switched into it, and retro_deinit's switch would start EmuThreadFunction from the top. */
+static bool game_thread_entered = false;
 static pthread_t emuThread;
 
 // after the controller's CONTROL* member has been assigned we can update
@@ -447,6 +450,7 @@ static void emu_step_initialize(void)
 
 static void* EmuThreadFunction(void* param)
 {
+    game_thread_entered = true;
     uint32_t netplay_port = 0;
     uint16_t netplay_player = 1;
 
@@ -726,6 +730,7 @@ void retro_init(void)
 
         retro_thread = co_active();
         game_thread = co_create(65536 * sizeof(void*) * 16, (void (*)(void))EmuThreadFunction);
+        game_thread_entered = false;
     }
 
     m64p_error ret = CoreStartup(FRONTEND_API_VERSION, ".", ".", NULL, n64DebugCallback, 0, n64StateCallback);
@@ -741,7 +746,8 @@ void retro_deinit(void)
        if(!(current_rdp_type == RDP_PLUGIN_GLIDEN64 && EnableThreadedRenderer))
        {
            CoreDoCommand(M64CMD_STOP, 0, NULL);
-           co_switch(game_thread); /* Let the core thread finish */
+           if (game_thread_entered)
+              co_switch(game_thread); /* Let the core thread finish */
            CoreDoCommand(M64CMD_ROM_CLOSE, 0, NULL);
        }
     }

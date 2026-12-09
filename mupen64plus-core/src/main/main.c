@@ -1706,7 +1706,8 @@ m64p_error main_run(void)
 
     // Attach rom to plugins
     failure_rval = M64ERR_PLUGIN_FAIL;
-    if (!gfx.romOpen())
+    /* No video plugin attached (e.g. a failed Vulkan start) is a plugin failure. */
+    if (!gfx.romOpen || !gfx.romOpen())
     {
         goto on_gfx_open_failure;
     }
