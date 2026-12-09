@@ -2239,13 +2239,39 @@ void retro_cheat_reset(void)
 void retro_cheat_set(unsigned index, bool enabled, const char* codeLine)
 {
     char name[256];
-    m64p_cheat_code mupenCode[256];
-    int matchLength=0,partCount=0;
-    uint32_t codeParts[256];
+    m64p_cheat_code *mupenCode;
+    int matchLength=0,partCount=0,maxParts=0;
+    uint32_t *codeParts;
     int cursor;
 
     //Generate a name
     sprintf(name, "cheat_%u",index);
+
+    /* The parts and codes were fixed arrays of 256 on the stack, filled with no bound, and each part's copy wrote
+     * its terminator one byte past its buffer, so a code of more than 128 lines overran the stack.
+     * Count the parts first, then size both arrays on the heap. */
+    for (cursor=0;;cursor++)
+    {
+        if (ISHEXDEC){
+            matchLength++;
+        } else {
+            if (matchLength){
+               maxParts++;
+               matchLength=0;
+            }
+        }
+        if (!codeLine[cursor]){
+            break;
+        }
+    }
+    codeParts = (uint32_t*)malloc((maxParts + 1) * sizeof(*codeParts));
+    mupenCode = (m64p_cheat_code*)malloc((maxParts / 2 + 1) * sizeof(*mupenCode));
+    if (!codeParts || !mupenCode){
+        free(codeParts);
+        free(mupenCode);
+        return;
+    }
+    matchLength=0;
 
     //Break the code into Parts
     for (cursor=0;;cursor++)
@@ -2254,10 +2280,13 @@ void retro_cheat_set(unsigned index, bool enabled, const char* codeLine)
             matchLength++;
         } else {
             if (matchLength){
-               char codePartS[matchLength];
-               strncpy(codePartS,codeLine+cursor-matchLength,matchLength);
-               codePartS[matchLength]=0;
-               codeParts[partCount++]=strtoul(codePartS,NULL,16);
+               char *codePartS = (char*)malloc(matchLength + 1);
+               if (codePartS){
+                  memcpy(codePartS,codeLine+cursor-matchLength,matchLength);
+                  codePartS[matchLength]=0;
+                  codeParts[partCount++]=strtoul(codePartS,NULL,16);
+                  free(codePartS);
+               }
                matchLength=0;
             }
         }
@@ -2275,6 +2304,8 @@ void retro_cheat_set(unsigned index, bool enabled, const char* codeLine)
     //Assign to mupenCode
     cheat_add_new(&g_cheat_ctx, name, mupenCode, partCount / 2);
     cheat_set_enabled(&g_cheat_ctx, name, enabled);
+    free(codeParts);
+    free(mupenCode);
 }
 
 void retro_return(void)
