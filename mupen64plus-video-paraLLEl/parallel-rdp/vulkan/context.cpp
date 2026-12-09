@@ -191,7 +191,8 @@ bool Context::init_device_from_instance(VkInstance instance_, VkPhysicalDevice g
 
 void Context::destroy()
 {
-	if (device != VK_NULL_HANDLE)
+	// A device handed to the frontend (release_device) was already waited for by Device under the queue lock.
+	if (device != VK_NULL_HANDLE && owned_device)
 		device_table.vkDeviceWaitIdle(device);
 
 #ifdef VULKAN_DEBUG

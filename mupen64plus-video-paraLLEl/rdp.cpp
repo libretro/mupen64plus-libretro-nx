@@ -184,12 +184,14 @@ bool init()
 	retro_image_handles.resize(num_frames);
 
 	device.reset(new Device);
-	device->set_context(*context);
-	device->init_frame_contexts(num_sync_frames);
-	log_cb(RETRO_LOG_INFO, "Using %u sync frames for parallel-RDP.\n", num_sync_frames);
+	// The queue is shared with the frontend and vkDeviceWaitIdle uses it, so the lock has to be in place
+	// before init_frame_contexts() waits for the device.
 	device->set_queue_lock(
 			[]() { vulkan->lock_queue(vulkan->handle); },
 			[]() { vulkan->unlock_queue(vulkan->handle); });
+	device->set_context(*context);
+	device->init_frame_contexts(num_sync_frames);
+	log_cb(RETRO_LOG_INFO, "Using %u sync frames for parallel-RDP.\n", num_sync_frames);
 
 	uintptr_t aligned_rdram = reinterpret_cast<uintptr_t>(gfx_info.RDRAM);
 	uintptr_t offset = 0;
