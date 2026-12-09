@@ -245,7 +245,10 @@ void* init_mem_base(void)
     void* mem_base;
 
     /* First try the full mem base alloc */
-#ifdef _WIN32
+#if defined(__EMSCRIPTEN__)
+    /* Use the compact map: the full one grows the wasm heap by 512 MiB */
+    mem_base = NULL;
+#elif defined(_WIN32)
     mem_base = _aligned_malloc(MB_MAX_SIZE_FULL, MB_RDRAM_DRAM_ALIGNMENT_REQUIREMENT);
 #else
 #ifdef HAVE_LIBNX
