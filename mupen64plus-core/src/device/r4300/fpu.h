@@ -72,6 +72,20 @@ static __inline float  truncf(float x) { return (float)(int)x; }
 M64P_FPU_INLINE void set_rounding(uint32_t fcr31)
 {
 #if !defined(VITA) && !defined(__SWITCH__)
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    /* fesetround() writes the rounding field of the x87 control word (bits 10-11) and of MXCSR (bits 13-14). The hardware
+     * codes them 0 nearest, 1 down, 2 up, 3 toward zero, whatever the C library's FE_* values are. When both fields already
+     * hold the wanted mode there is nothing to change, and some libraries (MinGW) rewrite both registers on every call. */
+    {
+        const unsigned wanted = (4u - (fcr31 & 3)) & 3u; /* guest 0 nearest, 1 toward zero, 2 up, 3 down */
+        unsigned short x87;
+        unsigned int sse;
+        __asm__ __volatile__("fnstcw %0" : "=m"(x87));
+        __asm__ __volatile__("stmxcsr %0" : "=m"(sse));
+        if (((x87 >> 10) & 3u) == wanted && ((sse >> 13) & 3u) == wanted)
+            return;
+    }
+#endif
     switch(fcr31 & 3) {
     case 0: /* Round to nearest, or to even if equidistant */
         fesetround(FE_TONEAREST);
