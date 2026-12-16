@@ -469,8 +469,8 @@ static void EmuThreadFunction(void)
     return;
 }
 
-#ifdef EMSCRIPTEN
-/* Emscripten is very strict about function signatures */
+#ifdef __clang__
+/* Emscripten/clang is very strict about function signatures */
 static void *EmuThreadFunctionWrapper(void* param)
 {
   EmuThreadFunction();
@@ -2052,7 +2052,7 @@ void retro_run (void)
        {
           if(!emuThreadRunning)
           {
-             #ifdef EMSCRIPTEN
+             #ifdef __clang__
              pthread_create(&emuThread, NULL, &EmuThreadFunctionWrapper, NULL);
              #else
              pthread_create(&emuThread, NULL, &EmuThreadFunction, NULL);
