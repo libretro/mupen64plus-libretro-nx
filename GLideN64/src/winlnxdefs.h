@@ -87,12 +87,16 @@ typedef const char 	*LPCSTR;
 #define TRUE 1
 #endif
 
+#ifndef _LIBCPP_VERSION
+
 #ifndef false
 #define false 0
 #endif
 
 #ifndef true
 #define true 1
+#endif
+
 #endif
 
 static inline const char *GetPluginDir()
