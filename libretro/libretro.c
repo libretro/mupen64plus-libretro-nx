@@ -126,6 +126,7 @@ int l_cbutton;
 int d_cbutton;
 int u_cbutton;
 bool alternate_mapping;
+bool retro_allow_persistence;
 
 static uint8_t* game_data = NULL;
 static uint32_t game_size = 0;
@@ -674,17 +675,23 @@ unsigned retro_get_region (void)
     return ((ROM_PARAMS.systemtype == SYSTEM_PAL) ? RETRO_REGION_PAL : RETRO_REGION_NTSC);
 }
 
-void copy_file(char * ininame, char * fileName)
-{
-    const char* filename = ConfigGetSharedDataFilepath(fileName);
-    FILE *fp = fopen(filename, "w");
-    if (fp != NULL)    {
-        fputs(ininame, fp);
-        fclose(fp);
-    }
-}
+#ifdef RETRO_ENVIRONMENT_GET_SAVE_FRONTEND_INTERFACE
+#define SAVED_MEMORY_STORAGE RETRO_SAVE_STORAGE_BIT(RETRO_SAVE_STORAGE_FRONTEND_BUFFER)
+#define SAVED_MEMORY_FLAGS (RETRO_SAVE_FLAG_HARDWARE_SHARED | RETRO_SAVE_FLAG_EXACT_SIZE)
 
-void retro_init(void)
+static bool get_save_frontend(struct retro_save_frontend_interface *frontend)
+{
+    *frontend = (struct retro_save_frontend_interface) {
+        .interface_version = RETRO_SAVE_INTERFACE_VERSION,
+        .storage_kinds = SAVED_MEMORY_STORAGE,
+        .item_flags = SAVED_MEMORY_FLAGS,
+    };
+    return environ_cb(RETRO_ENVIRONMENT_GET_SAVE_FRONTEND_INTERFACE, frontend)
+        && frontend->interface_version >= RETRO_SAVE_INTERFACE_VERSION;
+}
+#endif
+
+static void export_romdatabase(void)
 {
     char* sys_pathname;
     wchar_t w_pathname[PATH_SIZE];
@@ -697,11 +704,20 @@ void retro_init(void)
     mbstowcs(w_pathname, pathname, PATH_SIZE);
     if (!osal_path_existsW(w_pathname) || !osal_is_directory(w_pathname))
         osal_mkdirp(w_pathname);
-    copy_file(inifile, "mupen64plus.ini");
+    const char *filename = ConfigGetSharedDataFilepath("mupen64plus.ini");
+    FILE *fp = fopen(filename, "w");
+    if (fp != NULL) {
+        fputs(inifile, fp);
+        fclose(fp);
+    }
+}
 
+void retro_init(void)
+{
     struct retro_log_callback log;
     unsigned colorMode = RETRO_PIXEL_FORMAT_XRGB8888;
 
+    retro_allow_persistence = false;
     if (environ_cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log))
         log_cb = log.log;
     else
@@ -1781,7 +1797,8 @@ static void format_saved_memory(void)
 }
 
 #ifdef RETRO_ENVIRONMENT_GET_SAVE_FRONTEND_INTERFACE
-static void register_saved_memory(unsigned legacy_memory, unsigned content_index)
+static void register_saved_memory(const struct retro_save_frontend_interface *frontend,
+        unsigned legacy_memory, unsigned content_index)
 {
     static const struct retro_save_segment segments[] = {
         { saved_memory.eeprom, sizeof(saved_memory.eeprom) },
@@ -1791,13 +1808,6 @@ static void register_saved_memory(unsigned legacy_memory, unsigned content_index
         { saved_memory.mempack + 3 * MEMPAK_SIZE, MEMPAK_SIZE },
         { saved_memory.sram, sizeof(saved_memory.sram) },
         { saved_memory.flashram, sizeof(saved_memory.flashram) },
-    };
-    const uint64_t storage = RETRO_SAVE_STORAGE_BIT(RETRO_SAVE_STORAGE_FRONTEND_BUFFER);
-    const uint64_t flags = RETRO_SAVE_FLAG_HARDWARE_SHARED | RETRO_SAVE_FLAG_EXACT_SIZE;
-    struct retro_save_frontend_interface frontend = {
-        .interface_version = RETRO_SAVE_INTERFACE_VERSION,
-        .storage_kinds = storage,
-        .item_flags = flags,
     };
     struct retro_save_item item = {
         .id = "srm",
@@ -1826,12 +1836,10 @@ static void register_saved_memory(unsigned legacy_memory, unsigned content_index
     if (current_rdp_type == RDP_PLUGIN_GLIDEN64 && EnableThreadedRenderer)
         return;
 
-    if (!environ_cb(RETRO_ENVIRONMENT_GET_SAVE_FRONTEND_INTERFACE, &frontend)
-            || frontend.interface_version < RETRO_SAVE_INTERFACE_VERSION
-            || !(frontend.storage_kinds & storage))
+    if (!(frontend->storage_kinds & SAVED_MEMORY_STORAGE))
         return;
 
-    item.flags = frontend.item_flags & flags;
+    item.flags = frontend->item_flags & SAVED_MEMORY_FLAGS;
     /* The frontend handles legacy saving if SET is refused or the item is omitted. */
     environ_cb(RETRO_ENVIRONMENT_SET_SAVE_INTERFACE, &saves);
 }
@@ -1921,6 +1929,15 @@ static bool load_game(const struct retro_game_info *game,
 {
     char* gamePath;
     char* newPath;
+
+#ifdef RETRO_ENVIRONMENT_GET_SAVE_FRONTEND_INTERFACE
+    struct retro_save_frontend_interface frontend;
+    bool have_save_frontend = get_save_frontend(&frontend);
+
+    retro_allow_persistence = !have_save_frontend || frontend.instance == RETRO_SAVE_INSTANCE_PRIMARY;
+#else
+    retro_allow_persistence = true;
+#endif
 
     // Workaround for broken subsystem on static platforms
     // Note: game->path can be NULL if loading from a archive
@@ -2012,12 +2029,18 @@ static bool load_game(const struct retro_game_info *game,
     }
 #endif
 
+    if (retro_allow_persistence)
+        export_romdatabase();
+    romdatabase_open();
+
     game_data = malloc(game->size);
     memcpy(game_data, game->data, game->size);
     game_size = game->size;
 
-    if (!emu_step_load_data())
+    if (!emu_step_load_data()) {
+        romdatabase_close();
         return false;
+    }
 
     initializing = true;
     threaded_gl_safe_shutdown = false;
@@ -2027,6 +2050,7 @@ static bool load_game(const struct retro_game_info *game,
             ? gln64_thr_gl_invoke_command_loop : (void (*)(void))EmuThreadFunction);
     if (!game_thread) {
         CoreDoCommand(M64CMD_ROM_CLOSE, 0, NULL);
+        romdatabase_close();
         return false;
     }
     init_audio_libretro(audio_buffer_size);
@@ -2042,7 +2066,8 @@ static bool load_game(const struct retro_game_info *game,
     load_game_successful = true;
 
 #ifdef RETRO_ENVIRONMENT_GET_SAVE_FRONTEND_INTERFACE
-    register_saved_memory(legacy_memory, content_index);
+    if (have_save_frontend)
+        register_saved_memory(&frontend, legacy_memory, content_index);
 #else
     (void)legacy_memory;
     (void)content_index;
@@ -2058,6 +2083,7 @@ bool retro_load_game(const struct retro_game_info *game)
 
 void retro_unload_game(void)
 {
+    /* Finish the old game's writers before another load can change the role. */
     if (load_game_successful) {
         bool threaded_gl = current_rdp_type == RDP_PLUGIN_GLIDEN64 && EnableThreadedRenderer;
 
@@ -2093,6 +2119,7 @@ void retro_unload_game(void)
         deinit_audio_libretro();
     }
 
+    romdatabase_close();
     cleanup_global_paths();
     
     plugins_connected = false;
