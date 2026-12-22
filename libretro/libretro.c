@@ -130,11 +130,10 @@ bool alternate_mapping;
 static uint8_t* game_data = NULL;
 static uint32_t game_size = 0;
 
-static bool     emu_initialized     = false;
+static bool     plugins_connected   = false;
 static unsigned audio_buffer_size   = 2048;
 
 static unsigned retro_filtering      = 0;
-static bool     first_context_reset  = false;
 static bool     initializing         = true;
 static bool     load_game_successful = false;
 
@@ -226,7 +225,7 @@ extern struct device g_dev;
 extern unsigned int r4300_emumode;
 extern struct cheat_ctx g_cheat_ctx;
 
-static bool emuThreadRunning = false;
+static bool emuThreadCreated = false;
 static pthread_t emuThread;
 
 // after the controller's CONTROL* member has been assigned we can update
@@ -439,10 +438,10 @@ load_fail:
 
 static void emu_step_initialize(void)
 {
-    if (emu_initialized)
+    if (plugins_connected)
         return;
 
-    emu_initialized = true;
+    plugins_connected = true;
 
     plugin_connect_all();
 }
@@ -487,11 +486,9 @@ static void* EmuThreadFunction(void* param)
     // Runs until CMD_STOP
     CoreDoCommand(M64CMD_EXECUTE, 0, NULL);
 
+    // The frontend runs GL commands until told to stop, even if no plugin opened
     if(current_rdp_type == RDP_PLUGIN_GLIDEN64 && EnableThreadedRenderer)
-    {
-        // Unset
-        emuThreadRunning = false;
-    }
+        gln64_thr_gl_end_command_loop();
 
     return NULL;
 }
@@ -510,18 +507,13 @@ static void reinit_gfx_plugin(void)
         }
         parallel_set_vulkan_interface(vulkan);
 
-        // On first context init, the ROM is not loaded yet, so defer initialization of the plugin.
-        // On context destroy/resets however, just initialize right away.
-        if (!first_context_reset)
+        /* RomOpen starts ParaLLEl-RDP; a live game needs it recreated on reset. */
+        if (g_EmulatorRunning)
             parallel_init();
     }
 #endif
 
-    if(first_context_reset)
-    {
-        first_context_reset = false;
-        emu_step_initialize();
-    }
+    emu_step_initialize();
 }
 
 const char* retro_get_system_directory(void)
@@ -722,13 +714,6 @@ void retro_init(void)
 
     environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &colorMode);
     environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble);
-    if(!(current_rdp_type == RDP_PLUGIN_GLIDEN64 && EnableThreadedRenderer))
-    {
-        initializing = true;
-
-        retro_thread = co_active();
-        game_thread = co_create(65536 * sizeof(void*) * 16, (void (*)(void))EmuThreadFunction);
-    }
 
     m64p_error ret = CoreStartup(FRONTEND_API_VERSION, ".", ".", NULL, n64DebugCallback, 0, n64StateCallback);
     if(ret && log_cb)
@@ -737,19 +722,10 @@ void retro_init(void)
 
 void retro_deinit(void)
 {
-    // Prevent yield to game_thread on unsuccessful context request
-    if(load_game_successful)
-    {
-       if(!(current_rdp_type == RDP_PLUGIN_GLIDEN64 && EnableThreadedRenderer))
-       {
-           CoreDoCommand(M64CMD_STOP, 0, NULL);
-           co_switch(game_thread); /* Let the core thread finish */
-           CoreDoCommand(M64CMD_ROM_CLOSE, 0, NULL);
-       }
-    }
+    if (load_game_successful)
+        retro_unload_game();
 
     CoreShutdown();
-    deinit_audio_libretro();
 
     if (perf_cb.perf_log)
         perf_cb.perf_log();
@@ -1863,6 +1839,9 @@ static void register_saved_memory(unsigned legacy_memory, unsigned content_index
 
 void context_reset(void)
 {
+    if (!load_game_successful)
+        return;
+
     if(current_rdp_type == RDP_PLUGIN_GLIDEN64)
     {
        log_cb(RETRO_LOG_DEBUG, CORE_NAME ": context_reset()\n");
@@ -1876,7 +1855,7 @@ void context_reset(void)
        // (e.g., during fullscreen toggle). This is needed because BufferedDrawer uses
        // persistent buffer mappings (GL_MAP_PERSISTENT_BIT) which become invalid when
        // the GL context is destroyed and recreated.
-       if (emu_initialized)
+       if (gln64IsRomOpen())
        {
           gln64DestroyGfxContext();
           gln64ReinitGfxContext();
@@ -2012,15 +1991,6 @@ static bool load_game(const struct retro_game_info *game,
 
     update_variables(true);
 
-    if(current_rdp_type == RDP_PLUGIN_GLIDEN64 && EnableThreadedRenderer)
-    {
-       initializing = true;
-       retro_thread = co_active();
-       game_thread = co_create(65536 * sizeof(void*) * 16, gln64_thr_gl_invoke_command_loop);
-    }
-
-    init_audio_libretro(audio_buffer_size);
-
     params.context_reset         = context_reset;
     params.context_destroy       = context_destroy;
     params.environ_cb            = environ_cb;
@@ -2049,14 +2019,21 @@ static bool load_game(const struct retro_game_info *game,
     if (!emu_step_load_data())
         return false;
 
-    if(current_rdp_type == RDP_PLUGIN_GLIDEN64 || current_rdp_type == RDP_PLUGIN_PARALLEL)
-    {
-       first_context_reset = true;
+    initializing = true;
+    threaded_gl_safe_shutdown = false;
+    retro_thread = co_active();
+    game_thread = co_create(65536 * sizeof(void*) * 16,
+            current_rdp_type == RDP_PLUGIN_GLIDEN64 && EnableThreadedRenderer
+            ? gln64_thr_gl_invoke_command_loop : (void (*)(void))EmuThreadFunction);
+    if (!game_thread) {
+        CoreDoCommand(M64CMD_ROM_CLOSE, 0, NULL);
+        return false;
     }
-    else
+    init_audio_libretro(audio_buffer_size);
+
+    /* Hardware plugins are connected on the first context reset for this load. */
+    if (current_rdp_type != RDP_PLUGIN_GLIDEN64 && current_rdp_type != RDP_PLUGIN_PARALLEL)
     {
-       // Prevents later emu_step_initialize call
-       first_context_reset = false;
        emu_step_initialize();
        /* Additional check for vioverlay not set at start */
        update_variables(false);
@@ -2081,33 +2058,44 @@ bool retro_load_game(const struct retro_game_info *game)
 
 void retro_unload_game(void)
 {
-    if(current_rdp_type == RDP_PLUGIN_GLIDEN64 && EnableThreadedRenderer)
-    {
-       environ_clear_thread_waits_cb(1, NULL);
-    }
+    if (load_game_successful) {
+        bool threaded_gl = current_rdp_type == RDP_PLUGIN_GLIDEN64 && EnableThreadedRenderer;
 
-    if(current_rdp_type == RDP_PLUGIN_GLIDEN64 && EnableThreadedRenderer)
-    {
-       CoreDoCommand(M64CMD_STOP, 0, NULL);
+        load_game_successful = false;
+        if (threaded_gl && emuThreadCreated) {
+            if (environ_clear_thread_waits_cb)
+                environ_clear_thread_waits_cb(1, NULL);
+            CoreDoCommand(M64CMD_STOP, 0, NULL);
 
-       // Run one more frame to unlock it
-       glsm_ctl(GLSM_CTL_STATE_BIND, NULL);
-       while(!threaded_gl_safe_shutdown)
-       {
-          co_switch(game_thread);
-       }
-       glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
-    
-       pthread_join(emuThread, NULL);
+            glsm_ctl(GLSM_CTL_STATE_BIND, NULL);
+            while (!threaded_gl_safe_shutdown)
+                co_switch(game_thread);
+            glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
 
-       environ_clear_thread_waits_cb(0, NULL);
+            pthread_join(emuThread, NULL);
+            emuThreadCreated = false;
+            // A savestate job left pending points at the frontend's buffer
+            savestates_set_job(savestates_job_nothing, savestates_type_unknown, NULL);
+            if (environ_clear_thread_waits_cb)
+                environ_clear_thread_waits_cb(0, NULL);
+        } else if (!threaded_gl && g_EmulatorRunning) {
+            CoreDoCommand(M64CMD_STOP, 0, NULL);
+            if (current_rdp_type == RDP_PLUGIN_GLIDEN64)
+                glsm_ctl(GLSM_CTL_STATE_BIND, NULL);
+            co_switch(game_thread);
+            if (current_rdp_type == RDP_PLUGIN_GLIDEN64)
+                glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
+        }
 
-       CoreDoCommand(M64CMD_ROM_CLOSE, 0, NULL);
+        CoreDoCommand(M64CMD_ROM_CLOSE, 0, NULL);
+        co_delete(game_thread);
+        game_thread = NULL;
+        deinit_audio_libretro();
     }
 
     cleanup_global_paths();
     
-    emu_initialized = false;
+    plugins_connected = false;
     context_setup_first_init = false;
 
     // Reset savestate job var
@@ -2126,17 +2114,16 @@ void retro_run (void)
     {
        if(EnableThreadedRenderer)
        {
-          if(!emuThreadRunning)
-          {
-             pthread_create(&emuThread, NULL, &EmuThreadFunction, NULL);
-             emuThreadRunning = true;
-          }
+          if(!emuThreadCreated)
+             emuThreadCreated = !pthread_create(&emuThread, NULL, &EmuThreadFunction, NULL);
        }
        
        glsm_ctl(GLSM_CTL_STATE_BIND, NULL);
     }
 
-    co_switch(game_thread);
+    // A GL command loop that has ended can't be resumed
+    if (!threaded_gl_safe_shutdown)
+        co_switch(game_thread);
 
     if(current_rdp_type == RDP_PLUGIN_GLIDEN64)
     {
@@ -2227,7 +2214,7 @@ bool retro_serialize(void *data, size_t size)
       glsm_ctl(GLSM_CTL_STATE_BIND, NULL);
    }
 
-   while (!retro_savestate_complete)
+   while (!retro_savestate_complete && !threaded_gl_safe_shutdown)
    {
       co_switch(game_thread);
    }
@@ -2260,7 +2247,7 @@ bool retro_unserialize(const void *data, size_t size)
       glsm_ctl(GLSM_CTL_STATE_BIND, NULL);
    }
 
-   while (!retro_savestate_complete)
+   while (!retro_savestate_complete && !threaded_gl_safe_shutdown)
    {
       co_switch(game_thread);
    }
@@ -2270,7 +2257,7 @@ bool retro_unserialize(const void *data, size_t size)
       glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
    }
 
-   return true;
+   return retro_savestate_complete;
 }
 
 //Needed to be able to detach controllers for Lylat Wars multiplayer

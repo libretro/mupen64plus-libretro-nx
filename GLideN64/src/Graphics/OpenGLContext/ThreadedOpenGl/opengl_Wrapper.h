@@ -18,6 +18,7 @@ namespace opengl {
 	class FunctionWrapper
 	{
     public:
+		static void endCommandLoop();
 		static void commandLoop();
 	private:
 		static void executeCommand(std::shared_ptr<OpenGlCommand> _command);

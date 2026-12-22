@@ -80,10 +80,12 @@ extern char* retro_transferpak_rom_path;
 extern char* retro_transferpak_ram_path;
 
 // Threaded GL Callback
+extern void gln64_thr_gl_end_command_loop();
 extern void gln64_thr_gl_invoke_command_loop();
 extern bool threaded_gl_safe_shutdown;
 
 // GLN64 context management (for libretro context_destroy/context_reset)
+extern bool gln64IsRomOpen(void);
 extern void gln64DestroyGfxContext(void);
 extern void gln64ReinitGfxContext(void);
 
