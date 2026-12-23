@@ -1151,7 +1151,9 @@ static int load_dd_disk(struct dd_disk* dd_disk, const struct storage_backend_in
     dd_disk->storage = fstorage;
     dd_disk->istorage = &g_ifile_storage_ro;
     dd_disk->save_storage = fstorage_save;
-    dd_disk->isave_storage = (save_format >= 0) ? &g_ifile_storage : NULL;
+    dd_disk->isave_storage = NULL;
+    if (save_format >= 0)
+        dd_disk->isave_storage = retro_allow_persistence ? &g_ifile_storage : &g_ifile_storage_ro;
     dd_disk->format = format;
     dd_disk->development = development;
     dd_disk->region = DDREGION_UNKNOWN;
@@ -1307,7 +1309,7 @@ static void init_gb_ram(void* opaque, size_t ram_size, void** storage, const str
 
     /* init GB RAM storage */
     *storage = &data->ram_fstorage;
-    *istorage = &g_ifile_storage;
+    *istorage = retro_allow_persistence ? &g_ifile_storage : &g_ifile_storage_ro;
 }
 
 static void release_gb_ram(void* opaque)

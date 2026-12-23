@@ -37,6 +37,10 @@
 #include "TxCache.h"
 #include "TxDbg.h"
 
+#ifdef __LIBRETRO__
+#include <libretro_private.h>
+#endif
+
 #define TXCACHE_FORMAT_VERSION UNDEFINED_1
 
 class TxCacheImpl
@@ -613,6 +617,10 @@ void TxFileStorage::buildFullPath()
 
 bool TxFileStorage::open(bool forRead)
 {
+#ifdef __LIBRETRO__
+	if (!forRead && !retro_allow_persistence)
+		return false;
+#endif
 	if (_infile.is_open())
 		_infile.close();
 	if (_outfile.is_open())
@@ -663,6 +671,10 @@ void TxFileStorage::clear()
 	if (_outfile.is_open())
 		_outfile.close();
 
+#ifdef __LIBRETRO__
+	if (!retro_allow_persistence)
+		return;
+#endif
 	_outfile.open(_fullPath, std::ofstream::out | std::ofstream::binary | std::ofstream::trunc);
 	const int version = TXCACHE_FORMAT_VERSION;
 	FWRITE(version);
@@ -999,8 +1011,20 @@ uint64 TxCache::cacheLimit() const
 
 bool TxCache::save()
 {
+#ifdef __LIBRETRO__
+	if (!retro_allow_persistence)
+		return false;
+#endif
 	return _pImpl->save(_cachePath.c_str(), _getFileName().c_str(), _getConfig());
 }
+
+#ifdef __LIBRETRO__
+void TxCache::useMemoryCache(uint64 cacheLimit)
+{
+	_pImpl.reset(new TxMemoryCache(getOptions() & ~FILE_CACHE_MASK,
+		_cachePath.c_str(), cacheLimit, _callback));
+}
+#endif
 
 bool TxCache::load(bool force)
 {

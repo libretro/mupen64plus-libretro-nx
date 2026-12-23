@@ -8,6 +8,11 @@ extern "C" {
 	extern void context_reset();
 	bool threaded_gl_safe_shutdown = false;
 
+	void gln64_thr_gl_end_command_loop()
+	{
+		opengl::FunctionWrapper::endCommandLoop();
+	}
+
 	void gln64_thr_gl_invoke_command_loop()
 	{
 		opengl::FunctionWrapper::commandLoop();
@@ -68,6 +73,11 @@ namespace opengl {
 
 		logProfilingData();
 #endif
+	}
+
+	void FunctionWrapper::endCommandLoop()
+	{
+		m_commandQueue.enqueue(ShutdownCommand::get());
 	}
 
 	void FunctionWrapper::commandLoop()
@@ -1467,10 +1477,8 @@ namespace opengl {
 
 	void FunctionWrapper::CoreVideo_Quit()
 	{
-		if (m_threaded_wrapper) {
+		if (m_threaded_wrapper)
 			executeCommand(CoreVideoQuitCommand::get());
-			executeCommand(ShutdownCommand::get());
-		}
 		else
 			CoreVideoQuitCommand::get()->performCommandSingleThreaded();
 

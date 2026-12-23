@@ -45,6 +45,10 @@
 #include "rom.h"
 #include "util.h"
 
+#ifdef __LIBRETRO__
+#include <libretro_private.h>
+#endif
+
 #define CHUNKSIZE 1024*128 /* Read files 128KB at a time. */
 
 /* Number of cpu cycles per instruction */
@@ -581,9 +585,27 @@ static void romdatabase_resolve(void)
 /********************************************************************************************/
 /* INI Rom database functions */
 
+static int romdatabase_get_line(char *buffer, size_t size, FILE *file, const char **text)
+{
+    size_t len = 0;
+
+    if (file != NULL)
+        return fgets(buffer, size, file) != NULL;
+
+    /* Match fgets: include the newline and leave long lines for the next read. */
+    while (len < size - 1 && **text != '\0') {
+        buffer[len++] = *(*text)++;
+        if (buffer[len - 1] == '\n')
+            break;
+    }
+    buffer[len] = '\0';
+    return len != 0;
+}
+
 void romdatabase_open(void)
 {
-    FILE *fPtr;
+    FILE *fPtr = NULL;
+    const char *text = NULL;
     char buffer[256];
     romdatabase_search* search = NULL;
     romdatabase_search** next_search;
@@ -596,8 +618,13 @@ void romdatabase_open(void)
         return;
 
     /* Open romdatabase. */
-    if (pathname == NULL || (fPtr = fopen(pathname, "rb")) == NULL)
-    {
+    if (pathname != NULL)
+        fPtr = fopen(pathname, "rb");
+#ifdef __LIBRETRO__
+    if (fPtr == NULL && !retro_allow_persistence)
+        text = inifile;
+#endif
+    if (fPtr == NULL && text == NULL) {
         DebugMessage(M64MSG_ERROR, "Unable to open rom database file '%s'.", pathname);
         return;
     }
@@ -614,7 +641,7 @@ void romdatabase_open(void)
     next_search = &g_romdatabase.list;
 
     /* Parse ROM database file */
-    for (lineno = 1; fgets(buffer, 255, fPtr) != NULL; lineno++)
+    for (lineno = 1; romdatabase_get_line(buffer, 255, fPtr, &text); lineno++)
     {
         char *line = buffer;
         ini_line l = ini_parse_line(&line);
@@ -868,7 +895,8 @@ void romdatabase_open(void)
         }
     }
 
-    fclose(fPtr);
+    if (fPtr != NULL)
+        fclose(fPtr);
     romdatabase_resolve();
 }
 
