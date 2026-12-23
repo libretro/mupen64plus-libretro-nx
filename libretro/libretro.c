@@ -740,8 +740,11 @@ void retro_deinit(void)
     {
        if(!(current_rdp_type == RDP_PLUGIN_GLIDEN64 && EnableThreadedRenderer))
        {
-           CoreDoCommand(M64CMD_STOP, 0, NULL);
-           co_switch(game_thread); /* Let the core thread finish */
+           if(!initializing)
+           {
+               CoreDoCommand(M64CMD_STOP, 0, NULL);
+               co_switch(game_thread); /* Let the core thread finish */
+           }
            CoreDoCommand(M64CMD_ROM_CLOSE, 0, NULL);
        }
     }
