@@ -28,6 +28,14 @@ The following projects have been incorporated into this repository:
 - [parallel-rsp](https://github.com/Themaister/parallel-rsp)
 - [angrylion-rdp-plus](https://github.com/ata4/angrylion-rdp-plus) (Currently based on it's [ParaLLel](https://github.com/libretro/parallel-n64/) variant)
 
+#### Graphics requirements
+
+Depends on the RDP plugin (core option):
+
+- **GLideN64**: OpenGL 3.3 or later on desktop, or OpenGL ES for GLES builds
+- **ParaLLEl-RDP**: a Vulkan-capable GPU and driver
+- **Angrylion**: software rendering, needs a fast CPU
+
 #### Acknowledgments
 
 A special thanks to:
